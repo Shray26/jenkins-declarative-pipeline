@@ -40,26 +40,26 @@ pipeline {
     stages {
 
         // 1. Checkout application source
-        stage('Checkout') {
-            steps {
-                echo 'Checking out Java application...'
+      stage('Checkout') {
+    steps {
+        echo 'Checking out Java application...'
 
-                dir('app') {
-                    git branch: "${APP_BRANCH}",
-                        url: "${APP_REPO}"
-                }
-
-                dir('app') {
-                    sh 'ls -la'
-                    sh 'test -f pom.xml'
-                }
-
-                stash(
-                    name: 'app-source',
-                    includes: 'app/**'
-                )
-            }
+        dir('app') {
+            git branch: "${APP_BRANCH}",
+                url: "${APP_REPO}"
         }
+
+        dir('app/calculator-ci') {
+            sh 'ls -la'
+            sh 'test -f pom.xml'
+        }
+
+        stash(
+            name: 'app-source',
+            includes: 'app/**'
+        )
+    }
+}
 
         // 2. Build application
         stage('Build') {
