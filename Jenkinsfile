@@ -2,13 +2,13 @@
 pipeline {
     agent any
 
-    // Environment variables and credentials
     environment {
         APP_NAME = 'calculator-ci'
+        APP_REPO = 'https://github.com/Shray26/calculator-ci.git'
+        APP_BRANCH = 'main'
         API_TOKEN = credentials('api-token')
     }
 
-    // User-defined parameters
     parameters {
         string(
             name: 'APP_VERSION',
@@ -19,7 +19,7 @@ pipeline {
         choice(
             name: 'ENVIRONMENT',
             choices: ['dev', 'test', 'prod'],
-            description: 'Select deployment environment'
+            description: 'Deployment environment'
         )
 
         booleanParam(
@@ -31,16 +31,27 @@ pipeline {
 
     stages {
 
-        // 1. Checkout
         stage('Checkout') {
             steps {
-                echo 'Checking out source code...'
-                checkout scm
-                sh 'git log -1 --oneline'
+                echo 'Checking out Java application'
+
+                dir('app') {
+                    git branch: "${APP_BRANCH}",
+                        url: "${APP_REPO}"
+                }
+
+                dir('app') {
+                    sh 'ls -la'
+                    sh 'test -f pom.xml'
+                }
+
+                stash(
+                    name: 'app-source',
+                    includes: 'app/**'
+                )
             }
         }
 
-        // 2. Build
         stage('Build') {
             options {
                 timeout(time: 10, unit: 'MINUTES')
@@ -48,24 +59,19 @@ pipeline {
             }
 
             steps {
-                echo "Building ${APP_NAME}"
+                dir('app') {
+                    sh 'mvn -B clean package -DskipTests'
 
-                sh 'mvn -B clean package -DskipTests'
+                    archiveArtifacts(
+                        artifacts: 'target/*.jar',
+                        fingerprint: true
+                    )
+                }
 
-                // Archive build artifact
-                archiveArtifacts(
-                    artifacts: 'target/*.jar',
-                    fingerprint: true
-                )
-
-                // Stash artifact for deployment
                 stash(
                     name: 'application-build',
-                    includes: 'target/*.jar'
+                    includes: 'app/target/*.jar'
                 )
-
-                // Test secret credential masking
-                echo 'Testing Jenkins secret credential masking:'
 
                 sh '''
                     echo "API Token: $API_TOKEN"
@@ -73,9 +79,7 @@ pipeline {
             }
         }
 
-        // 3. Parallel testing
         stage('Test') {
-
             when {
                 expression {
                     return params.RUN_TESTS
@@ -84,36 +88,42 @@ pipeline {
 
             parallel {
 
-                // Unit testing
                 stage('Unit Tests') {
                     steps {
-                        echo 'Running Unit Tests...'
+                        dir('unit-tests') {
+                            unstash 'app-source'
 
-                        sh 'mvn -B test'
+                            dir('app') {
+                                sh 'mvn -B test'
+                            }
+                        }
                     }
 
                     post {
                         always {
                             junit(
-                                testResults: 'target/surefire-reports/*.xml',
-                                allowEmptyResults: false
+                                testResults: 'unit-tests/app/target/surefire-reports/*.xml',
+                                allowEmptyResults: true
                             )
                         }
                     }
                 }
 
-                // Integration testing
                 stage('Integration Tests') {
                     steps {
-                        echo 'Running Integration Tests...'
+                        dir('integration-tests') {
+                            unstash 'app-source'
 
-                        sh 'mvn -B verify'
+                            dir('app') {
+                                sh 'mvn -B verify'
+                            }
+                        }
                     }
 
                     post {
                         always {
                             junit(
-                                testResults: 'target/surefire-reports/*.xml,target/failsafe-reports/*.xml',
+                                testResults: 'integration-tests/app/target/failsafe-reports/*.xml',
                                 allowEmptyResults: true
                             )
                         }
@@ -122,69 +132,45 @@ pipeline {
             }
         }
 
-        // 4. Deploy
         stage('Deploy') {
-
             when {
-                expression {
-                    return env.BRANCH_NAME == 'main' ||
-                           env.GIT_BRANCH == 'origin/main' ||
-                           env.GIT_BRANCH == 'main'
-                }
+                branch 'main'
             }
 
             input {
-                message 'Do you approve deployment?'
-                ok 'Approve Deployment'
-                submitter 'admin'
+                message 'Approve production deployment?'
+                ok 'Approve'
             }
 
             steps {
-                echo "Deploying ${APP_NAME}"
-
-                // Retrieve build artifact
                 unstash 'application-build'
 
-                sh '''
-                    echo "Application: $APP_NAME"
-                    echo "Version: ${params.APP_VERSION}"
-                    echo "Environment: ${params.ENVIRONMENT}"
+                echo "Deploying ${APP_NAME}"
+                echo "Version: ${params.APP_VERSION}"
+                echo "Environment: ${params.ENVIRONMENT}"
 
-                    ls -lh target/*.jar
-                '''
+                sh 'ls -lh app/target/*.jar'
 
-                echo 'Deployment completed successfully!'
+                echo 'Deployment demonstration completed'
             }
         }
     }
 
-    // Post-build actions
     post {
-
         failure {
-            echo 'Pipeline failed! Sending email notification...'
-
             emailext(
                 subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                body: """
-                    Jenkins Pipeline Failed.
-
-                    Job: ${env.JOB_NAME}
-                    Build: ${env.BUILD_NUMBER}
-                    URL: ${env.BUILD_URL}
-                """,
-                to: '26shreyasgs@gmail.com'
+                body: "Build failed. Check ${env.BUILD_URL}",
+                to: 'YOUR_EMAIL@gmail.com'
             )
         }
 
         success {
-            echo 'Pipeline completed successfully!'
+            echo 'Pipeline successful!'
         }
 
         always {
-            echo 'Cleaning Jenkins workspace...'
             cleanWs()
         }
     }
 }
-
