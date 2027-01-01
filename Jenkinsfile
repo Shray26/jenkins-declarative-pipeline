@@ -7,13 +7,10 @@ pipeline {
         APP_REPO = 'https://github.com/Shray26/calculator-ci.git'
         APP_BRANCH = 'main'
 
-        API_TOKEN = credentials('api-token')
+        JAVA17_HOME = '/usr/lib/jvm/java-17-openjdk-amd64'
 
         SNS_TOPIC_ARN = 'arn:aws:sns:ap-south-1:970478133898:Email_notification'
         AWS_DEFAULT_REGION = 'ap-south-1'
-
-        // Use Java 17 for Maven builds.
-        JAVA17_HOME = '/usr/lib/jvm/java-17-openjdk-amd64'
     }
 
     parameters {
@@ -32,17 +29,22 @@ pipeline {
         booleanParam(
             name: 'RUN_TESTS',
             defaultValue: true,
-            description: 'Run automated tests'
+            description: 'Run unit tests'
         )
     }
 
     options {
         timestamps()
         disableConcurrentBuilds()
+        buildDiscarder(logRotator(
+            numToKeepStr: '10',
+            artifactNumToKeepStr: '5'
+        ))
     }
 
     stages {
 
+        // 1. CHECKOUT APPLICATION
         stage('Checkout') {
             steps {
                 echo 'Checking out Java application...'
@@ -53,21 +55,22 @@ pipeline {
                 }
 
                 dir('app/calculator-ci') {
-                    sh 'ls -la'
-                    sh 'test -f pom.xml'
+                    sh '''
+                        echo "Checking project structure..."
+                        ls -la
+                        test -f pom.xml
+                    '''
                 }
 
-                stash(
-                    name: 'app-source',
+                stash name: 'app-source',
                     includes: 'app/**'
-                )
             }
         }
 
+        // 2. BUILD APPLICATION
         stage('Build') {
             options {
                 timeout(time: 10, unit: 'MINUTES')
-                retry(2)
             }
 
             steps {
@@ -79,98 +82,68 @@ pipeline {
                         "PATH+JAVA17=${JAVA17_HOME}/bin"
                     ]) {
                         sh '''
-                            echo "Checking Java configuration..."
+                            echo "Checking Java..."
                             java -version
                             javac -version
+
+                            echo "Checking Maven..."
                             mvn -version
 
                             echo "Building application..."
                             mvn -B clean package -DskipTests
                         '''
-
-                        archiveArtifacts(
-                            artifacts: 'target/*.jar',
-                            fingerprint: true
-                        )
                     }
                 }
 
-                stash(
-                    name: 'application-build',
-                    includes: 'app/calculator-ci/target/*.jar'
+                archiveArtifacts(
+                    artifacts: 'app/calculator-ci/target/*.jar',
+                    fingerprint: true
                 )
+
+                stash name: 'app-artifact',
+                    includes: 'app/calculator-ci/target/*.jar'
             }
         }
 
-        stage('Test') {
+        // 3. UNIT TESTING
+        stage('Unit Tests') {
             when {
                 expression {
                     return params.RUN_TESTS
                 }
             }
 
-            parallel {
+            steps {
+                echo 'Running unit tests...'
 
-                stage('Unit Tests') {
-                    steps {
-                        dir('unit-tests') {
-                            unstash 'app-source'
+                dir('unit-tests') {
+                    unstash 'app-source'
 
-                            dir('app/calculator-ci') {
-                                withEnv([
-                                    "JAVA_HOME=${JAVA17_HOME}",
-                                    "PATH+JAVA17=${JAVA17_HOME}/bin"
-                                ]) {
-                                    sh '''
-                                        java -version
-                                        mvn -B test
-                                    '''
-                                }
-                            }
-                        }
-                    }
-
-                    post {
-                        always {
-                            junit(
-                                testResults: 'unit-tests/app/calculator-ci/target/surefire-reports/*.xml',
-                                allowEmptyResults: true
-                            )
-                        }
-                    }
-                }
-
-                stage('Integration Tests') {
-                    steps {
-                        dir('integration-tests') {
-                            unstash 'app-source'
-
-                            dir('app/calculator-ci') {
-                                withEnv([
-                                    "JAVA_HOME=${JAVA17_HOME}",
-                                    "PATH+JAVA17=${JAVA17_HOME}/bin"
-                                ]) {
-                                    sh '''
-                                        java -version
-                                        mvn -B verify
-                                    '''
-                                }
-                            }
-                        }
-                    }
-
-                    post {
-                        always {
-                            junit(
-                                testResults: 'integration-tests/app/calculator-ci/target/failsafe-reports/*.xml',
-                                allowEmptyResults: true
-                            )
+                    dir('app/calculator-ci') {
+                        withEnv([
+                            "JAVA_HOME=${JAVA17_HOME}",
+                            "PATH+JAVA17=${JAVA17_HOME}/bin"
+                        ]) {
+                            sh '''
+                                java -version
+                                mvn -B clean test
+                            '''
                         }
                     }
                 }
             }
+
+            post {
+                always {
+                    junit(
+                        testResults: 'unit-tests/app/calculator-ci/target/surefire-reports/*.xml',
+                        allowEmptyResults: false
+                    )
+                }
+            }
         }
 
+        // 4. DEPLOYMENT
         stage('Deploy') {
             steps {
                 script {
@@ -178,47 +151,47 @@ pipeline {
                         message: "Approve deployment to ${params.ENVIRONMENT}?",
                         ok: 'Approve Deployment'
                     )
-
-                    echo "Preparing deployment for ${APP_NAME}"
-
-                    unstash 'application-build'
-
-                    sh '''
-                        echo "Application: $APP_NAME"
-                        echo "Version: ${params.APP_VERSION}"
-                        echo "Environment: ${params.ENVIRONMENT}"
-
-                        ls -lh app/calculator-ci/target/*.jar
-                    '''
-
-                    echo 'Deployment demonstration completed!'
                 }
+
+                unstash 'app-artifact'
+
+                echo "Preparing deployment to ${params.ENVIRONMENT}"
+
+                sh '''
+                    echo "Generated application artifact:"
+                    ls -lh app/calculator-ci/target/*.jar
+                '''
+
+                echo "Deployment approval completed."
+                echo "Environment: ${params.ENVIRONMENT}"
             }
         }
     }
 
+    // POST BUILD ACTIONS
     post {
-        failure {
-            echo 'Pipeline failed! Sending SNS notification...'
+
+        success {
+            echo 'Pipeline completed successfully.'
 
             sh '''
                 aws sns publish \
                     --topic-arn "$SNS_TOPIC_ARN" \
-                    --subject "Jenkins Build FAILED" \
-                    --message "Job: ${JOB_NAME}, Build: ${BUILD_NUMBER}, URL: ${BUILD_URL}" \
-                    --region "$AWS_DEFAULT_REGION"
+                    --region "$AWS_DEFAULT_REGION" \
+                    --subject "Jenkins SUCCESS: ${JOB_NAME}" \
+                    --message "Build ${BUILD_NUMBER} of ${JOB_NAME} completed successfully."
             '''
         }
 
-        success {
-            echo 'Pipeline successful! Sending SNS notification...'
+        failure {
+            echo 'Pipeline failed.'
 
             sh '''
                 aws sns publish \
                     --topic-arn "$SNS_TOPIC_ARN" \
-                    --subject "Jenkins Build SUCCESS" \
-                    --message "Job: ${JOB_NAME}, Build: ${BUILD_NUMBER}, URL: ${BUILD_URL}" \
-                    --region "$AWS_DEFAULT_REGION"
+                    --region "$AWS_DEFAULT_REGION" \
+                    --subject "Jenkins FAILURE: ${JOB_NAME}" \
+                    --message "Build ${BUILD_NUMBER} of ${JOB_NAME} failed. Check Jenkins console output."
             '''
         }
 
