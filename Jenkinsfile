@@ -161,7 +161,7 @@ pipeline {
             emailext(
                 subject: "FAILED: ${env.JOB_NAME} #${env.BUILD_NUMBER}",
                 body: "Build failed. Check ${env.BUILD_URL}",
-                to: 'YOUR_EMAIL@gmail.com'
+                to: '26shreyasgs@gmail.com'
             )
         }
 
