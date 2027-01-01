@@ -173,7 +173,7 @@ pipeline {
                     Build: ${env.BUILD_NUMBER}
                     URL: ${env.BUILD_URL}
                 """,
-                to: 'your-email@example.com'
+                to: '26shreyasgs@gmail.com'
             )
         }
 
