@@ -11,6 +11,9 @@ pipeline {
 
         SNS_TOPIC_ARN = 'arn:aws:sns:ap-south-1:970478133898:Email_notification'
         AWS_DEFAULT_REGION = 'ap-south-1'
+
+        // Use Java 17 for Maven builds.
+        JAVA17_HOME = '/usr/lib/jvm/java-17-openjdk-amd64'
     }
 
     parameters {
@@ -68,18 +71,28 @@ pipeline {
             }
 
             steps {
-                echo "Building ${APP_NAME}"
+                echo "Building ${APP_NAME} with Java 17"
 
                 dir('app/calculator-ci') {
-                    sh 'java -version'
-                    sh 'mvn -version'
+                    withEnv([
+                        "JAVA_HOME=${JAVA17_HOME}",
+                        "PATH+JAVA17=${JAVA17_HOME}/bin"
+                    ]) {
+                        sh '''
+                            echo "Checking Java configuration..."
+                            java -version
+                            javac -version
+                            mvn -version
 
-                    sh 'mvn -B clean package -DskipTests'
+                            echo "Building application..."
+                            mvn -B clean package -DskipTests
+                        '''
 
-                    archiveArtifacts(
-                        artifacts: 'target/*.jar',
-                        fingerprint: true
-                    )
+                        archiveArtifacts(
+                            artifacts: 'target/*.jar',
+                            fingerprint: true
+                        )
+                    }
                 }
 
                 stash(
@@ -104,7 +117,15 @@ pipeline {
                             unstash 'app-source'
 
                             dir('app/calculator-ci') {
-                                sh 'mvn -B test'
+                                withEnv([
+                                    "JAVA_HOME=${JAVA17_HOME}",
+                                    "PATH+JAVA17=${JAVA17_HOME}/bin"
+                                ]) {
+                                    sh '''
+                                        java -version
+                                        mvn -B test
+                                    '''
+                                }
                             }
                         }
                     }
@@ -125,7 +146,15 @@ pipeline {
                             unstash 'app-source'
 
                             dir('app/calculator-ci') {
-                                sh 'mvn -B verify'
+                                withEnv([
+                                    "JAVA_HOME=${JAVA17_HOME}",
+                                    "PATH+JAVA17=${JAVA17_HOME}/bin"
+                                ]) {
+                                    sh '''
+                                        java -version
+                                        mvn -B verify
+                                    '''
+                                }
                             }
                         }
                     }
@@ -145,30 +174,24 @@ pipeline {
         stage('Deploy') {
             steps {
                 script {
-                    if (env.GIT_BRANCH == 'origin/main' ||
-                        env.GIT_BRANCH == 'main') {
+                    input(
+                        message: "Approve deployment to ${params.ENVIRONMENT}?",
+                        ok: 'Approve Deployment'
+                    )
 
-                        input(
-                            message: "Approve deployment to ${params.ENVIRONMENT}?",
-                            ok: 'Approve Deployment'
-                        )
+                    echo "Preparing deployment for ${APP_NAME}"
 
-                        echo "Preparing deployment for ${APP_NAME}"
+                    unstash 'application-build'
 
-                        unstash 'application-build'
+                    sh '''
+                        echo "Application: $APP_NAME"
+                        echo "Version: ${params.APP_VERSION}"
+                        echo "Environment: ${params.ENVIRONMENT}"
 
-                        sh '''
-                            echo "Application: $APP_NAME"
-                            echo "Version: ${params.APP_VERSION}"
-                            echo "Environment: ${params.ENVIRONMENT}"
+                        ls -lh app/calculator-ci/target/*.jar
+                    '''
 
-                            ls -lh app/calculator-ci/target/*.jar
-                        '''
-
-                        echo 'Deployment demonstration completed!'
-                    } else {
-                        echo 'Deployment skipped: not main branch.'
-                    }
+                    echo 'Deployment demonstration completed!'
                 }
             }
         }
