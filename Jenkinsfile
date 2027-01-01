@@ -62,31 +62,33 @@ pipeline {
 }
 
         // 2. Build application
-        stage('Build') {
-            options {
-                timeout(time: 10, unit: 'MINUTES')
-                retry(2)
-            }
+       stage('Build') {
+    options {
+        timeout(time: 10, unit: 'MINUTES')
+        retry(2)
+    }
 
-            steps {
-                echo "Building ${APP_NAME}"
+    steps {
+        echo "Building ${APP_NAME}"
 
-                dir('app') {
-                    sh 'java -version'
-                    sh 'mvn -version'
+        dir('app/calculator-ci') {
+            sh 'java -version'
+            sh 'mvn -version'
 
-                    sh 'mvn -B clean package -DskipTests'
+            sh 'mvn -B clean package -DskipTests'
 
-                    archiveArtifacts(
-                        artifacts: 'target/*.jar',
-                        fingerprint: true
-                    )
-                }
+            archiveArtifacts(
+                artifacts: 'target/*.jar',
+                fingerprint: true
+            )
+        }
 
-                stash(
-                    name: 'application-build',
-                    includes: 'app/target/*.jar'
-                )
+        stash(
+            name: 'application-build',
+            includes: 'app/calculator-ci/target/*.jar'
+        )
+    }
+}
 
                 // Verify credential masking
                 echo 'Testing secret credential masking'
